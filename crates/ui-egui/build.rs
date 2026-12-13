@@ -59,12 +59,18 @@ fn craft_i18n() -> String {
             Vec::new()
         }
     };
+    let russian_additions = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("i18n/photokostyl-ru.tsv");
+    println!("cargo::rerun-if-changed={}", russian_additions.display());
     let mut o = String::from("/// (locale, shared catalog, PhotoCraft's catalog), one entry per locale; `\"\"` for a missing file.\n");
     o.push_str("pub static CRAFT_I18N: &craft_i18n::Embedded = &[\n");
     for (code, shared, app) in entries {
         // `{:?}` escapes the path (Windows backslashes) as a Rust string literal.
         let shared = shared.map_or_else(|| "\"\"".to_string(), |p| format!("include_str!({p:?})"));
-        let _ = writeln!(o, "    ({code:?}, {shared}, include_str!({app:?})),");
+        if code == "ru" {
+            let _ = writeln!(o, "    ({code:?}, {shared}, concat!(include_str!({app:?}), \"\\n\", include_str!({russian_additions:?}))),");
+        } else {
+            let _ = writeln!(o, "    ({code:?}, {shared}, include_str!({app:?})),");
+        }
     }
     o.push_str("];\n");
     o

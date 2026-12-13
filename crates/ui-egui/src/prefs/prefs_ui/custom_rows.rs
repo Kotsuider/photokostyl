@@ -79,6 +79,8 @@ pub(super) struct PrefsCustom {
     /// The suite's `AI-MCP` flag: the Agents page points to the ArtCraft Launcher's switch.
     #[cfg(not(target_arch = "wasm32"))]
     mcp_flag: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    always_connect_agents: bool,
 }
 
 impl PrefsCustom {
@@ -103,6 +105,8 @@ impl PrefsCustom {
             agent_status: app.services.agent_link.as_ref().map(|link| link.status().clone()).unwrap_or_default(),
             #[cfg(not(target_arch = "wasm32"))]
             mcp_flag: app.services.agent_switch.as_ref().is_some_and(|switch| switch.mcp_flag()),
+            #[cfg(not(target_arch = "wasm32"))]
+            always_connect_agents: app.services.always_connect_agents,
         }
     }
 }
@@ -147,6 +151,9 @@ impl CustomSettings<PrefPages> for PrefsCustom {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if page == AGENTS_PAGE {
+            if self.always_connect_agents {
+                ui.label(tl!("PhotoKostyl starts agent control with the editor. Use absolute paths to open or save on any accessible drive."));
+            }
             craft::automation::ui::agents::AgentsPage::new(AGENTS_PAGE, draft, &self.agent_status).mcp_flag(self.mcp_flag).show(ui);
         }
         false

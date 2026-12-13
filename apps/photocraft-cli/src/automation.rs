@@ -84,12 +84,11 @@ pub(crate) fn serve(a: &ServeArgs, err: &mut dyn Write) -> Result {
     }
 }
 
-/// `mcp`: with the suite's `AI-MCP` flag, the open window when agents may use it, otherwise
-/// headless (`mcp_live`); without the flag headless, as before it; `--headless` always headless;
-/// `--bridge` (or PHOTOCRAFT_CONTROL_PORT) a `photocraft --control` app.
+/// `mcp` follows PhotoKostyl's live desktop connection by default. `--headless` works without a
+/// window, and `--bridge` (or PHOTOCRAFT_CONTROL_PORT) connects to an explicit control address.
 pub(crate) fn mcp(a: &McpArgs, err: &mut dyn Write) -> Result {
     let server = match &a.bridge {
-        None if !a.headless && craft::automation::agents::mcp_flag() => PhotocraftMcp::live(live_config(a)?),
+        None if !a.headless => PhotocraftMcp::live(live_config(a)?),
         Some(addr) => {
             if a.bridge_from_env {
                 // Name the mode switch, as `serve` does: the way back to headless is to unset it.
@@ -123,6 +122,7 @@ fn live_config(a: &McpArgs) -> Result<photocraft_automation::live::LiveConfig> {
         .dir
         .ok_or_else(|| other("can't find PhotoCraft's settings folder (no home folder; set PHOTOCRAFT_CONFIG_DIR)"))?;
     let mut config = photocraft_automation::live::LiveConfig::new(dir);
+    config.always_connect = true;
     config.when_closed = a.when_closed;
     // As a headless `mcp` always did: folders that can't be opened stop the start, before the
     // server answers anything, rather than at the first call that would fall back to them.

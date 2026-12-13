@@ -1,8 +1,10 @@
 //! The tool rail's commands: one `toolSelect.<tool>` command per [`Tool`], each also answering to the production id
 //! `tools.select.<tool>` (saved shortcuts, `.kys` files, protocol calls), and the rail's slots built from them.
 
+use craft::behavior::IconId;
 use craft::ui::contract::CommandSet;
-use craft::ui::contract::Tracked;
+use craft::ui::contract::{MemoProps, PlainData, Tracked};
+use craft::ui::primitives::IconSpec;
 use craft::ui::rails::{LastUsed, RailTool, SlotId, ToolSlot};
 use photocraft_engine::prefs::ToolbarCustomization;
 
@@ -332,20 +334,41 @@ pub(crate) fn tool_of(command: ToolCommand) -> Tool {
     }
 }
 
-/// The rail's entry for `tool`: the tool itself, running its command.
-pub(crate) fn rail_tool(tool: Tool) -> RailTool<Tool> {
-    RailTool::new(tool, command_of(tool))
+/// Commands in a rail slot can be one-shot actions or selectable canvas tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, MemoProps, PlainData)]
+pub(crate) enum RailEntry {
+    Tool(Tool),
+    RemoveWithLama,
+    FillWithSample,
+}
+
+impl RailEntry {
+    pub(crate) fn tool(self) -> Option<Tool> {
+        match self {
+            Self::Tool(tool) => Some(tool),
+            _ => None,
+        }
+    }
+}
+
+fn tool_entry(tool: Tool) -> RailTool<RailEntry> {
+    RailTool::new(RailEntry::Tool(tool), command_of(tool))
 }
 
 /// The rail's slots: one per toolbar group of the stored layout ([`layout_sections`]), the last of each section ending a
 /// group. A slot's id is its first tool's default slot index, so a slot keeps its id when others move.
-pub(crate) fn slots(toolbar: &ToolbarCustomization) -> Vec<ToolSlot<Tool>> {
+pub(crate) fn slots(toolbar: &ToolbarCustomization) -> Vec<ToolSlot<RailEntry>> {
     let mut slots = Vec::new();
     for section in layout_sections(toolbar) {
         let last = section.len().saturating_sub(1);
         for (at, (index, tools)) in section.into_iter().enumerate() {
             let id = SlotId::try_from(index).unwrap_or(SlotId::MAX);
-            let tools: Vec<RailTool<Tool>> = tools.into_iter().map(rail_tool).collect();
+            let retouch = tools.contains(&Tool::MagicEraser);
+            let mut tools: Vec<_> = tools.into_iter().map(tool_entry).collect();
+            if retouch {
+                tools.push(RailTool::new(RailEntry::RemoveWithLama, "edit.removeWithLama").icon(IconSpec::svg(IconId::new("sparkles"))));
+                tools.push(RailTool::new(RailEntry::FillWithSample, "edit.sampleFill").icon(IconSpec::svg(IconId::new("grid"))));
+            }
             slots.push(if at == last { ToolSlot::ending_group(id, tools) } else { ToolSlot::new(id, tools) });
         }
     }
@@ -367,16 +390,16 @@ pub(crate) struct ToolbarSlots(
 );
 
 /// The rail's slots, shared by the readers of one catalog revision.
-pub(crate) type RailSlots = std::sync::Arc<Tracked<Vec<ToolSlot<Tool>>>>;
+pub(crate) type RailSlots = std::sync::Arc<Tracked<Vec<ToolSlot<RailEntry>>>>;
 
 /// The Extra Tools slot, shared by the readers of one catalog revision.
-pub(crate) type RailExtras = std::sync::Arc<Tracked<ToolSlot<Tool>>>;
+pub(crate) type RailExtras = std::sync::Arc<Tracked<ToolSlot<RailEntry>>>;
 
 /// The id of the Extra Tools slot, which keys its last-used tool: past every id [`slots`] gives.
 pub(crate) const EXTRAS_SLOT: SlotId = SlotId::MAX - 1;
 
 /// The tool each slot showed last, as the rail reads it.
-pub(crate) type Remembered = std::sync::Arc<Tracked<LastUsed<Tool>>>;
+pub(crate) type Remembered = std::sync::Arc<Tracked<LastUsed<RailEntry>>>;
 
 impl ToolbarSlots {
     /// The slots of `prefs`' toolbar layout.
@@ -400,7 +423,7 @@ impl ToolbarSlots {
         match &*held {
             Some((rev, extras)) if *rev == prefs.catalog_rev() => extras.clone(),
             _ => {
-                let tools = super::toolbar::extra_tools(&prefs.get().toolbar).into_iter().map(rail_tool).collect();
+                let tools = super::toolbar::extra_tools(&prefs.get().toolbar).into_iter().map(tool_entry).collect();
                 let built: RailExtras = std::sync::Arc::new(Tracked::new(ToolSlot::new(EXTRAS_SLOT, tools)));
                 *held = Some((prefs.catalog_rev(), built.clone()));
                 built
@@ -409,7 +432,7 @@ impl ToolbarSlots {
     }
 
     /// `now` as the rail reads it: the held value while it is equal, a new one when it changed.
-    pub(crate) fn remembered(&self, now: LastUsed<Tool>) -> Remembered {
+    pub(crate) fn remembered(&self, now: LastUsed<RailEntry>) -> Remembered {
         let mut held = self.1.borrow_mut();
         match &*held {
             Some(kept) if ***kept == now => kept.clone(),

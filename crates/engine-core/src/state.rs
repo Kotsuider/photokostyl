@@ -155,6 +155,7 @@ pub struct FindSelection {
 #[derive(Clone, Debug, Default)]
 pub struct EditState {
     pub fade: Option<FadeSource>,
+    pub(crate) retouch_target: Option<crate::edit_menu_cmds::retouch::Target>,
     /// Custom shape library (the vector tools read it).
     pub custom_shapes: Vec<CustomShape>,
     /// Find and Replace Text position and the query it belongs to.

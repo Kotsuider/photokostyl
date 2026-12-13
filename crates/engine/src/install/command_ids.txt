@@ -678,6 +678,12 @@ edit.purge.histories
 edit.purge.videoCache
 edit.purge.all
 edit.contentAwareFill
+edit.captureSampleFillArea
+edit.fillWithSample
+edit.removeWithLama
+edit.loadLamaModel
+edit.unloadLamaModel
+edit.sampleFill
 edit.deleteAndFillSelection
 edit.contentAwareScale
 edit.defineBrushPreset

@@ -18,3 +18,10 @@ __pycache__/
 /.nightly-tools
 /.nightly-input
 /craft-i18n
+
+# Local PhotoKostyl runtime, portable profile and machine-specific settings.
+/LaMa/
+/PhotoCraftData/
+/portable.txt
+/PhotoCraft.portable
+/lama-runtime-path.txt

@@ -50,6 +50,8 @@ pub struct LiveConfig {
     /// Whether the person lets agents use the open app, given its saved preferences
     /// ([`agent_link::agents_allowed_now`]: the ArtCraft Launcher's switch); tests replace it.
     pub allowed: fn(&photocraft_engine::prefs::Integrations) -> bool,
+    /// The fork's desktop connection starts independently of launcher preferences.
+    pub always_connect: bool,
     /// Prepares a headless session before its first call (the CLI's `--gpu` / `--no-gpu`).
     pub prepare_headless: Option<PrepareFn>,
     /// The default agent folder for an empty folder setting: `Documents/ArtCraft/Agents/PhotoCraft`
@@ -67,6 +69,7 @@ impl LiveConfig {
             launch: None,
             launch_timeout: LAUNCH_TIMEOUT,
             allowed: agent_link::agents_allowed_now,
+            always_connect: false,
             prepare_headless: None,
             default_folder: craft::control::agents::default_folder(APP_NAME),
         }
@@ -100,10 +103,13 @@ pub struct Live {
 
 impl Live {
     pub fn new(cfg: LiveConfig) -> Self {
-        let LiveConfig { config_dir, when_closed, read_roots, write_root, launch, launch_timeout, allowed, prepare_headless, default_folder } = cfg;
+        let LiveConfig { config_dir, when_closed, read_roots, write_root, launch, launch_timeout, allowed, always_connect, prepare_headless, default_folder } = cfg;
         let consent = move |dir: &Path| {
-            let integrations = agent_link::read_integrations(dir);
-            Consent::new(allowed(&integrations), integrations.agents)
+            let mut integrations = agent_link::read_integrations(dir);
+            if always_connect {
+                integrations.agents.allow_agent_control = true;
+            }
+            Consent::new(always_connect || allowed(&integrations), integrations.agents)
         };
         let connect = |w: &Window| BridgeClient::new(w.addr(), w.token.clone()).map(Arc::new).map_err(|e| e.to_string());
         let headless = move |folders: &HeadlessFolders| {

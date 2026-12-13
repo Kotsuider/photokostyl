@@ -63,7 +63,7 @@ fn canvas(h: &H) -> Pos2 {
 #[test]
 fn the_wheel_over_an_unfocused_field_leaves_it_and_does_not_focus_it() {
     // Each field turned the way it could move from its default: Opacity down from 100 %, Feather up from 0.
-    for (tool, label, notches) in [(Tool::Brush, "Opacity", -3), (Tool::RectMarquee, "Feather", 3), (Tool::Type, "Set font size", 3)] {
+    for (tool, label, notches) in [(Tool::Brush, "Opacity", -3), (Tool::RectMarquee, "Feather", 3)] {
         let mut h = app_with(tool);
         let before = value(&h, label);
         let at = field(&h, label).rect().center();
@@ -71,6 +71,17 @@ fn the_wheel_over_an_unfocused_field_leaves_it_and_does_not_focus_it() {
         assert_eq!(value(&h, label), before, "{tool:?} {label}: 3 notches over the unfocused field change nothing");
         assert!(!field(&h, label).is_focused(), "{tool:?} {label}: the wheel does not focus the field");
     }
+}
+
+#[test]
+fn hovering_the_type_size_lets_the_wheel_change_it() {
+    let mut h = app_with(Tool::Type);
+    let label = "Set font size";
+    let before = value(&h, label);
+    let at = field(&h, label).rect().center();
+    wheel(&mut h, at, 3);
+    assert!(value(&h, label) > before);
+    assert!(!field(&h, label).is_focused());
 }
 
 #[test]

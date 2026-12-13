@@ -820,7 +820,7 @@ impl PhotocraftMcp {
     }
 
     #[tool(
-        description = "Where this app opens and saves files for agents. Put files the app should open in read_folder (or a folder below it) and find what it saves in write_folder. Both are usually the app's agent folder in Documents/ArtCraft/Agents; the person may have set others. null means the app has no such folder now. Paths passed to other tools may be relative to these folders."
+        description = "Default folders for relative paths in other tools. PhotoKostyl's live desktop connection also accepts absolute paths on accessible drives and shares. In headless mode, paths stay within the configured folders."
     )]
     async fn agent_folders(&self) -> Result<CallToolResult, McpError> {
         if let Some(r) = self.headless_op(|h| Ok(session_folders_answer(&h.folders()))).await {
@@ -839,6 +839,18 @@ impl PhotocraftMcp {
             }))),
             Backend::Headless(_) => Ok(no_backend()),
         }
+    }
+
+    #[tool(description = "Read a chunk of any regular file, including text and binary files that PhotoKostyl cannot display. Use an absolute path for other folders. Returns UTF-8 or base64 and a byte offset for the next chunk.")]
+    async fn file_read(&self, Parameters(p): Parameters<crate::workspace::FileReadParams>) -> Result<CallToolResult, McpError> {
+        let params = json!({"path": p.path, "offset": p.offset, "length": p.length});
+        if let Some(r) = self.headless_op(move |h| h.read_file_part(&p)).await {
+            return to_result(r);
+        }
+        let Some(bridge) = self.bridge_client() else {
+            return Ok(no_backend());
+        };
+        to_result(bridge.call_read("app.readFile", params).await)
     }
 
     #[tool(description = "Open an image or document file and make it active. Returns index, size and import warnings.")]

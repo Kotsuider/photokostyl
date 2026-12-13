@@ -1,6 +1,7 @@
 use super::defaults::{target, target_doc};
 use super::{LayerId, PhotocraftApp, byte_of, fonts, insertion_style, json, text_layer, values};
 use craft::text::ui::type_bar::TypeBar;
+use craft::ui::runtime::env::{WheelScope, with_env};
 
 /// Photoshop's Type options bar: the members of the type tool, shown inside the host's options `Bar`, which adds
 /// the commit and cancel buttons while a type session is open.
@@ -21,7 +22,9 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     if let Some(method) = values::anti_alias(app) {
         bar = bar.anti_alias(method);
     }
-    let mut out = bar.show(ui);
+    // The type bar's only numeric control is the font size. Let it take the wheel on hover.
+    let scope = if ui.rect_contains_pointer(ui.max_rect().intersect(ui.clip_rect())) { WheelScope::Free } else { WheelScope::Bar };
+    let mut out = with_env(ui, |env| env.wheel = Some(scope), |ui| bar.show(ui));
     fonts::finish_font_state(app, font_state);
     values::apply_bar_events(app, &out.edits);
     values::follow_family(app, std::mem::take(&mut out.preview_family), out.rested_family.as_deref());

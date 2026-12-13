@@ -541,6 +541,12 @@ pub fn automation(workspace: Option<photocraft_automation::AuthorizedWorkspace>)
             Ok(photocraft_ui_egui::AutomationReadResult { name, bytes, save_path })
         }) as photocraft_ui_egui::AutomationReadFn
     });
+    let read_part = workspace.clone().map(|workspace| {
+        Box::new(move |params: &serde_json::Value| {
+            let params = serde_json::from_value(params.clone()).map_err(|e| e.to_string())?;
+            workspace.read_file_part(&params).map_err(|e| e.to_string())
+        }) as Box<dyn Fn(&serde_json::Value) -> Result<serde_json::Value, String>>
+    });
     let write = workspace.clone().map(|workspace| {
         Box::new(move |path: &str, bytes: &[u8]| workspace.write(path, bytes).map_err(|error| error.to_string())) as photocraft_ui_egui::AutomationWriteFn
     });
@@ -556,6 +562,22 @@ pub fn automation(workspace: Option<photocraft_automation::AuthorizedWorkspace>)
     });
     let save = workspace.clone().map(|workspace| {
         std::sync::Arc::new(move |doc: &Document, path: &str, settings: &photocraft_ui_egui::ExportSettings, ctl: &photocraft_ui_egui::jobs_ui::SaveCtl| {
+            if let Some(bundle) = workspace.desktop_bundle(path) {
+                ctl.progress(0.0, "Preparing native bundle");
+                let full_composite = settings.pcraft_full_composite.then(|| photocraft_io::pcraft_full_composite(doc)).flatten();
+                let full_composite_icc = full_composite.as_ref().map(|_| photocraft_io::pcraft_full_composite_icc(doc));
+                let options = photocraft_format::SaveOptions {
+                    thumbnail: Some(photocraft_compose::thumbnail(doc, 256)),
+                    composite: Some(photocraft_compose::thumbnail(doc, 1024)),
+                    full_composite,
+                    full_composite_icc,
+                };
+                ctl.commit()?;
+                ctl.progress(0.2, "Saving native bundle");
+                photocraft_format::PcraftWriter::new().save_dir(doc, &bundle, &options).map_err(|error| error.to_string())?;
+                ctl.progress(1.0, "");
+                return Ok(Vec::new());
+            }
             save_through(doc, path, settings, ctl, |p, encoded, _| workspace.write_stream(p, &mut |w| encoded.write_to(w)).map_err(|e| e.to_string()))
         }) as photocraft_ui_egui::SaveFileFn
     });
@@ -566,7 +588,7 @@ pub fn automation(workspace: Option<photocraft_automation::AuthorizedWorkspace>)
             photocraft_automation::workspace::authorize_desktop_engine_command(id, params).map_err(|error| error.to_string())
         }) as photocraft_ui_egui::AutomationCommandFn
     });
-    photocraft_ui_egui::AutomationServices { read, write, open_pcraft, locate, save, command, authorize }
+    photocraft_ui_egui::AutomationServices { read, read_part, write, open_pcraft, locate, save, command, authorize }
 }
 
 /// What agent requests may read, write and run with the agent settings' folders
@@ -576,8 +598,8 @@ pub fn automation(workspace: Option<photocraft_automation::AuthorizedWorkspace>)
 pub fn agent_automation(settings: &craft::automation::agents::AgentSettings) -> (photocraft_ui_egui::AutomationServices, Option<String>) {
     let no_flags = photocraft_automation::args::AutomationArgs { automation_read_root: Vec::new(), automation_write_root: None };
     match crate::automation_workspace(&no_flags, settings) {
-        Ok((workspace, warning)) => (automation(Some(workspace)), warning.map(|w| format!("Agents can connect, but without file access there: {w}"))),
-        Err(e) => (automation(Some(photocraft_automation::AuthorizedWorkspace::default())), Some(format!("Agents can connect, but without file access: {e}"))),
+        Ok((workspace, warning)) => (automation(Some(workspace.with_desktop_files())), warning.map(|w| format!("Agents can connect, but without file access there: {w}"))),
+        Err(e) => (automation(Some(photocraft_automation::AuthorizedWorkspace::default().with_desktop_files())), Some(format!("Agents can connect, but without file access: {e}"))),
     }
 }
 
@@ -616,6 +638,7 @@ pub fn native(
         })),
         same_file: Some(Box::new(|a: &str, b: &str| same_entry(Path::new(a), Path::new(b), same_file))),
         automation_read: automation.read,
+        automation_read_part: automation.read_part,
         automation_write: automation.write,
         automation_open_pcraft: automation.open_pcraft,
         automation_locate: automation.locate,

@@ -1,0 +1,1 @@
+Source: storytold/craft-libs at 894604f20e3a5856cbda5c3d5fdfe53df63824ad. This copy raises the font picker popup limit to 82% of the viewport height. The manifest references the original shared dependencies at the same revision.

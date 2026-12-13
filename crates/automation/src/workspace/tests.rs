@@ -52,6 +52,46 @@ fn roots(name: &str) -> (PathBuf, PathBuf, AuthorizedWorkspace) {
 }
 
 #[test]
+fn desktop_access_can_open_and_save_absolute_paths_outside_the_default_folder() {
+    let (_, outside, workspace) = roots("desktop-access");
+    let target = outside.join("doc.psd");
+    let path = target.to_str().unwrap();
+    std::fs::write(&target, b"original").unwrap();
+    assert!(workspace.read(path).is_err());
+    assert!(workspace.write(path, b"denied").is_err());
+
+    let desktop = workspace.with_desktop_files();
+    let (bytes, save_path) = desktop.read_with_save_path(path).unwrap();
+    assert_eq!(bytes, b"original");
+    assert_eq!(save_path.as_deref(), Some(path));
+    desktop.write(path, b"edited").unwrap();
+    assert_eq!(std::fs::read(target).unwrap(), b"edited");
+    desktop.write("relative.psd", b"default folder").unwrap();
+    assert_eq!(desktop.read("relative.psd").unwrap(), b"default folder");
+}
+
+#[test]
+fn file_read_uses_the_existing_scope_and_returns_bounded_chunks() {
+    let (_, outside, workspace) = roots("read-file-chunk");
+    let file = outside.join("bytes.dat");
+    std::fs::write(&file, b"test\x00\xff").unwrap();
+    let mut params = FileReadParams { path: file.to_string_lossy().into_owned(), offset: 0, length: Some(4) };
+    assert!(workspace.read_file_part(&params).is_err());
+    let desktop = workspace.with_desktop_files();
+    let start = desktop.read_file_part(&params).unwrap();
+    assert_eq!(start["content"], "test");
+    assert_eq!(start["encoding"], "utf-8");
+    assert_eq!(start["next_offset"], 4);
+    params.offset = 4;
+    let end = desktop.read_file_part(&params).unwrap();
+    assert_eq!(end["content"], "AP8=");
+    assert_eq!(end["encoding"], "base64");
+    assert!(end["next_offset"].is_null());
+    params.length = Some(1_000_000);
+    assert!(desktop.read_file_part(&params).is_err());
+}
+
+#[test]
 fn roots_folders_are_removed_when_the_test_thread_ends() {
     for (name, panics, read_only) in [("roots-cleanup", false, false), ("roots-cleanup-panic", true, false), ("roots-cleanup-read-only", true, true)] {
         let joined = std::thread::spawn(move || {

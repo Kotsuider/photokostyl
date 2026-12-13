@@ -99,6 +99,14 @@ impl Headless {
         untrusted(Filesystem::Workspace(workspace))
     }
 
+    pub fn read_file_part(&self, params: &crate::workspace::FileReadParams) -> Result<Value, AutomationError> {
+        match &self.filesystem {
+            Filesystem::Workspace(workspace) => workspace.read_file_part(params),
+            Filesystem::TrustedLocal => crate::AuthorizedWorkspace::default().with_desktop_files().read_file_part(params),
+            Filesystem::Denied => crate::AuthorizedWorkspace::default().read_file_part(params),
+        }
+    }
+
     /// The folders this session may open from and save to.
     pub fn folders(&self) -> SessionFolders {
         match &self.filesystem {

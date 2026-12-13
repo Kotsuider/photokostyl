@@ -1598,6 +1598,10 @@ fn parse_pointer_event(i: usize, e: &Value) -> std::result::Result<PointerStep, 
 fn app_methods(app: &mut PhotocraftApp, ctx: &egui::Context, req: &ControlRequest) -> Option<Reply> {
     let p = &req.params;
     Some(match req.method.as_str() {
+        "app.readFile" => Reply::from_result(match app.services.automation_read_part.as_ref() {
+            Some(read) => read(p),
+            None => Err("automation read authority is not configured".into()),
+        }),
         "app.open" => match str_param(p, "path") {
             Some(path) => match p.get("approveHighMemory") {
                 None | Some(Value::Null) => app_open(app, path, false),
@@ -1670,10 +1674,14 @@ fn open_pcraft_directory(app: &mut PhotocraftApp, path: &str) -> Option<Reply> {
     let open = app.services.automation_open_pcraft.as_mut()?;
     match open(path) {
         Ok(Some((name, doc))) => {
-            app.session.add_document(doc, None);
-            // Recent files, but no save-back target: the capability writer
-            // replaces files, never directories.
-            if let Some(recent) = automation_location(app, path) {
+
+            let location = automation_location(app, path);
+            #[cfg(not(target_arch = "wasm32"))]
+            let save_path = app.services.always_connect_agents.then(|| location.clone()).flatten();
+            #[cfg(target_arch = "wasm32")]
+            let save_path = None;
+            app.session.add_document(doc, save_path);
+            if let Some(recent) = location {
                 app.push_recent(&recent);
             }
             app.sync_views();

@@ -338,6 +338,9 @@ impl Session {
         }
         if let Some(id) = self.docs.get(index).map(|d| d.doc.id) {
             self.cancel_jobs_on(id);
+            if self.edit_state.retouch_target.as_ref().is_some_and(|target| target.doc == id) {
+                self.edit_state.retouch_target = None;
+            }
             if self.link_missing.iter().any(|(d, _)| *d == id.0) {
                 self.link_missing.retain(|(d, _)| *d != id.0);
             }

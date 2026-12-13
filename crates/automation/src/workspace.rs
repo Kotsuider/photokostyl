@@ -4,14 +4,29 @@ use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Components, Path, PathBuf, Prefix};
 use std::sync::Arc;
 
+use base64::Engine as _;
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 use photocraft_format::atomic::RenameRetry;
-use serde_json::Value;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::AutomationError;
 
 const DENIED: &str = "automation filesystem access is not granted";
+
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FileReadParams {
+    /// Absolute path to a regular file, or a path relative to an authorized read folder.
+    pub path: String,
+    /// Byte offset. Use next_offset from the previous result to read the next chunk.
+    #[serde(default)]
+    pub offset: u64,
+    /// Maximum bytes to return in one call, from 1 to 65536. Defaults to 16384.
+    pub length: Option<usize>,
+}
 
 #[derive(Clone)]
 struct RootCapability {
@@ -35,6 +50,7 @@ struct RootCapability {
 pub struct AuthorizedWorkspace {
     read: Vec<RootCapability>,
     write: Option<RootCapability>,
+    desktop_files: bool,
 }
 
 impl AuthorizedWorkspace {
@@ -53,7 +69,7 @@ impl AuthorizedWorkspace {
             read.push(root);
         }
         let write = write_root.map(|path| open_root(path, "write", &read)).transpose()?;
-        Ok(Self { read, write })
+        Ok(Self { read, write, desktop_files: false })
     }
 
     /// This workspace with `path` as its only read root (the write authority stays). A path
@@ -61,13 +77,46 @@ impl AuthorizedWorkspace {
     /// an implicit save can still write where a file was read.
     pub fn with_read_root(&self, path: &Path) -> Result<Self, AutomationError> {
         let opened: Vec<RootCapability> = self.write.iter().cloned().collect();
-        Ok(Self { read: vec![open_root(path, "read", &opened)?], write: self.write.clone() })
+        Ok(Self { read: vec![open_root(path, "read", &opened)?], write: self.write.clone(), desktop_files: self.desktop_files })
     }
 
     /// This workspace with `path` as its write root (the read authority stays), sharing the
     /// capability of a read root spelled the same.
     pub fn with_write_root(&self, path: &Path) -> Result<Self, AutomationError> {
-        Ok(Self { read: self.read.clone(), write: Some(open_root(path, "write", &self.read)?) })
+        Ok(Self { read: self.read.clone(), write: Some(open_root(path, "write", &self.read)?), desktop_files: self.desktop_files })
+    }
+
+    /// Let this authenticated desktop session open absolute paths on any mounted volume.
+    pub fn with_desktop_files(mut self) -> Self {
+        self.desktop_files = true;
+        self
+    }
+
+    /// Absolute path to an existing native directory bundle that this desktop session can update.
+    pub fn desktop_bundle(&self, raw: &str) -> Option<PathBuf> {
+        let path = self.desktop_volume(raw)?.ok()?.location(raw)?;
+        let native = path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case(photocraft_format::EXTENSION));
+        (native && path.is_dir() && path.join("manifest.json").is_file()).then_some(path)
+    }
+
+    fn desktop_volume(&self, raw: &str) -> Option<Result<Self, AutomationError>> {
+        let path = Path::new(raw);
+        if !self.desktop_files || !path.is_absolute() {
+            return None;
+        }
+        let mut components = path.components();
+        #[cfg(windows)]
+        let root = match components.next()? {
+            Component::Prefix(prefix) if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_) | Prefix::UNC(..) | Prefix::VerbatimUNC(..)) => {
+                let mut root = prefix.as_os_str().to_os_string();
+                root.push("\\");
+                PathBuf::from(root)
+            }
+            _ => return Some(Err(path_error(raw, "expected a drive or share path"))),
+        };
+        #[cfg(not(windows))]
+        let root = PathBuf::from(components.next()?.as_os_str());
+        Some(Self::new(Some(&root), Some(&root)))
     }
 
     /// The read roots as configured at launch, in the order files are looked up.
@@ -78,6 +127,39 @@ impl AuthorizedWorkspace {
     /// The write root as configured at launch, if any.
     pub fn write_folder(&self) -> Option<PathBuf> {
         self.write.as_ref().map(|root| root.configured_path.clone())
+    }
+
+    /// Read one bounded chunk of a regular file in any format.
+    pub fn read_file_part(&self, p: &FileReadParams) -> Result<Value, AutomationError> {
+        let count = p.length.unwrap_or(16 * 1024);
+        if !(1..=64 * 1024).contains(&count) {
+            return Err(AutomationError::BadRequest("length must be between 1 and 65536 bytes".into()));
+        }
+        if let Some(volume) = self.desktop_volume(&p.path) {
+            return volume?.read_file_part(p);
+        }
+        let (mut file, _) = self.open_read(&p.path)?;
+        let metadata = file.metadata().map_err(|e| file_error("read", &p.path, e))?;
+        if !metadata.is_file() {
+            return Err(AutomationError::BadRequest("file_read requires a regular file".into()));
+        }
+        let size = metadata.len();
+        if p.offset > size {
+            return Err(AutomationError::BadRequest("offset exceeds the file size".into()));
+        }
+        file.seek(SeekFrom::Start(p.offset)).map_err(|e| file_error("seek", &p.path, e))?;
+        let mut bytes = Vec::with_capacity(count);
+        let expected = (count as u64).min(size - p.offset);
+        file.take(expected).read_to_end(&mut bytes).map_err(|e| file_error("read", &p.path, e))?;
+        let read = bytes.len() as u64;
+        let (encoding, content) = match String::from_utf8(bytes) {
+            Ok(text) if !text.contains('\0') => ("utf-8", text),
+            Ok(text) => ("base64", base64::engine::general_purpose::STANDARD.encode(text.as_bytes())),
+            Err(error) => ("base64", base64::engine::general_purpose::STANDARD.encode(error.as_bytes())),
+        };
+        let next = p.offset + read;
+        Ok(json!({"path": p.path, "size": size, "offset": p.offset, "bytes": read, "encoding": encoding, "content": content,
+            "next_offset": (next < size && read == expected).then_some(next)}))
     }
 
     /// Read the first matching regular file, trying roots in their configured order.
@@ -92,6 +174,9 @@ impl AuthorizedWorkspace {
     /// save to a same-named file in the write root. Aliases and nested roots need an
     /// explicit Save As; this is not canonical desktop document identity.
     pub fn read_with_save_path(&self, path: &str) -> Result<(Vec<u8>, Option<String>), AutomationError> {
+        if let Some(volume) = self.desktop_volume(path) {
+            return volume?.read_with_save_path(path);
+        }
         let (mut file, root) = self.open_read(path)?;
         let metadata = file.metadata().map_err(|e| file_error("read", path, e))?;
         if !metadata.is_file() {
@@ -108,6 +193,9 @@ impl AuthorizedWorkspace {
     /// at launch. Open Recent lists this, since the person reopens the file outside automation,
     /// where a root-relative request path names nothing. It grants no access.
     pub fn location(&self, path: &str) -> Option<PathBuf> {
+        if let Some(volume) = self.desktop_volume(path) {
+            return volume.ok()?.location(path);
+        }
         self.read.iter().find_map(|root| {
             let relative = scoped_path(path, root).ok()??;
             root.dir.metadata(&relative).ok()?;
@@ -139,6 +227,9 @@ impl AuthorizedWorkspace {
     /// `read` serves regular files only (the zip form), so a regular file at the
     /// path is reported as `Ok(None)` for the caller to fall back to.
     pub fn open_pcraft(&self, path: &str) -> Result<Option<photocraft_doc::Document>, AutomationError> {
+        if let Some(volume) = self.desktop_volume(path) {
+            return volume?.open_pcraft(path);
+        }
         if self.read.is_empty() {
             return Err(AutomationError::BadRequest(format!("{DENIED}: read authority is absent")));
         }
@@ -192,6 +283,9 @@ impl AuthorizedWorkspace {
     /// file (it may seek back to patch lengths), so a large PSD/PSB is never held in memory
     /// whole (#5333). The same refusals, the same atomic replace.
     pub fn write_stream(&self, path: &str, write: &mut photocraft_format::atomic::StreamWriter<'_>) -> Result<(), AutomationError> {
+        if let Some(volume) = self.desktop_volume(path) {
+            return volume?.write_stream(path, write);
+        }
         let relative = request_path(path, self.write.as_ref())?;
         let root = self.write.as_ref().ok_or_else(|| AutomationError::BadRequest(format!("{DENIED}: write authority is absent")))?;
         let leaf = relative.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -920,6 +1014,9 @@ impl AuthorizedWorkspace {
     /// (and missing ancestors) first; see [`ensure_export_dir`]. Every file the sequence then
     /// writes or removes goes through that held directory handle.
     pub(crate) fn export_sequence(&self, path: &str) -> Result<ExportSequence, AutomationError> {
+        if let Some(volume) = self.desktop_volume(path) {
+            return volume?.export_sequence(path);
+        }
         let relative = request_path(path, self.write.as_ref())?;
         let root = self.write.as_ref().ok_or_else(|| AutomationError::BadRequest(format!("{DENIED}: write authority is absent")))?;
         ensure_export_dir(root, &relative).map_err(|e| file_error("mkdir", path, e))?;

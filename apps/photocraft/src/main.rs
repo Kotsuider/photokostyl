@@ -844,6 +844,7 @@ fn main() -> eframe::Result {
                     app = app.with_control(requests);
                     craft::automation::agents::AgentLink::from_launch(server)
                 } else {
+                    app.services.always_connect_agents = true;
                     app.services.agent_automation = Some(Box::new(services::agent_automation));
                     craft::automation::agents::AgentLink::new(services::config_dir(), photocraft_engine::build_info::long_version())
                 };

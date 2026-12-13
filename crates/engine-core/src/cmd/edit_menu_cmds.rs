@@ -320,6 +320,7 @@ mod fade;
 mod find_replace;
 mod presets;
 mod purge;
+pub(crate) mod retouch;
 
 pub(crate) use content_aware::channel_mask;
 pub use content_aware::{
@@ -366,6 +367,67 @@ pub fn specs() -> Vec<CommandSpec> {
             can_caf_workspace,
             content_aware_fill
         ),
+        CommandSpec {
+            journal: false,
+            ..spec!(
+                "edit.captureSampleFillArea",
+                "Capture Fill Area",
+                ["Edit", "Retouch"],
+                None,
+                "{}",
+                |s| retouch::can_capture(s).map_err(|e| e.to_string()),
+                retouch::capture
+            )
+        },
+        CommandSpec {
+            journal: false,
+            ..spec!(
+                "edit.fillWithSample",
+                "Fill with Sample",
+                ["Edit", "Retouch"],
+                None,
+                "{}",
+                |s| retouch::can_fill(s).map_err(|e| e.to_string()),
+                retouch::fill
+            )
+        },
+        spec!(
+            "edit.removeWithLama",
+            "Remove with LaMa",
+            ["Edit", "Retouch"],
+            None,
+            "{}",
+            |s| retouch::can_remove(s).map_err(|e| e.to_string()),
+            retouch::remove
+        ),
+        CommandSpec {
+            journal: false,
+            ..spec!(
+                "edit.loadLamaModel",
+                "Load LaMa Model",
+                ["Edit", "Retouch"],
+                None,
+                "{}",
+                |s| retouch::lama_available(s).map_err(|e| e.to_string()),
+                retouch::load
+            )
+        },
+        CommandSpec {
+            journal: false,
+            ..spec!(
+                "edit.unloadLamaModel",
+                "Unload LaMa Model",
+                ["Edit", "Retouch"],
+                None,
+                "{}",
+                |s| retouch::lama_available(s).map_err(|e| e.to_string()),
+                retouch::unload
+            )
+        },
+        CommandSpec {
+            journal: false,
+            ..spec!("edit.sampleFill", "Fill with Sample", [], None, "{}", |s| retouch::can_sample_fill(s).map_err(|e| e.to_string()), retouch::sample_fill)
+        },
         spec!("edit.deleteAndFillSelection", "Delete and Fill Selection", [], None, "{}", can_caf, delete_and_fill),
         spec!(
             "edit.contentAwareScale",

@@ -78,6 +78,12 @@ impl PhotocraftApp {
         {
             notices::io_result_warnings(self, reply, tl!("Gradient Map"));
         }
+        if (id == "edit.captureSampleFillArea" && result.is_ok())
+            || (id == "edit.sampleFill" && result.as_ref().is_ok_and(|value| value["captured"] == true))
+        {
+            self.ui.status = tl!("Fill area captured. Select a rectangular sample.").into();
+            self.ui.status_error = false;
+        }
         if id == "file.automate.batch"
             && let Ok(reply) = &result
         {

@@ -20,6 +20,7 @@ use photocraft_engine::color_cmds::ColorExt;
 use photocraft_engine::prefs::ToolbarCustomization;
 use std::sync::Arc;
 
+use super::tool_commands::RailEntry;
 use crate::app::framework::{SourceStates, derived_states};
 
 #[cfg(test)]
@@ -156,11 +157,11 @@ pub(crate) fn layout_sections(custom: &ToolbarCustomization) -> Vec<Vec<(usize, 
 
 /// The tool each slot, the Extra Tools slot included, shows when the current tool is not in it: the most recent tool of
 /// `group_tools` (most recent first) that the slot holds.
-fn last_used(slots: &[ToolSlot<Tool>], extras: &ToolSlot<Tool>, group_tools: &[Tool]) -> LastUsed<Tool> {
+fn last_used(slots: &[ToolSlot<RailEntry>], extras: &ToolSlot<RailEntry>, group_tools: &[Tool]) -> LastUsed<RailEntry> {
     let mut last = LastUsed::default();
     for slot in slots.iter().chain(std::iter::once(extras)) {
-        if let Some(tool) = group_tools.iter().find(|tool| slot.tools.iter().any(|held| held.id == **tool)) {
-            last.set(slot.id, *tool);
+        if let Some(tool) = group_tools.iter().find(|tool| slot.tools.iter().any(|held| held.id.tool() == Some(**tool))) {
+            last.set(slot.id, RailEntry::Tool(*tool));
         }
     }
     last
@@ -306,18 +307,18 @@ const FLYOUTS_OPEN: Side = Side::End;
 /// The rail over `slots`, with the Extra Tools slot over `extras` in the Edit Toolbar button's cell while it holds tools
 /// (#14620), its flyouts opening on `opens`, and the "…" slot when `show_more` asks for it.
 fn rail<'a>(
-    slots: &'a Tracked<Vec<ToolSlot<Tool>>>,
-    extras: &'a Tracked<ToolSlot<Tool>>,
-    current: &'a Tool,
-    remembered: &'a Tracked<LastUsed<Tool>>,
+    slots: &'a Tracked<Vec<ToolSlot<RailEntry>>>,
+    extras: &'a Tracked<ToolSlot<RailEntry>>,
+    current: &'a RailEntry,
+    remembered: &'a Tracked<LastUsed<RailEntry>>,
     opens: Side,
     show_more: bool,
-) -> ToolRail<'a, Tool> {
+) -> ToolRail<'a, RailEntry> {
     let rail = ToolRail::new(Label::Empty, slots, current, remembered).extras(extras).opens(opens);
     // Without the "…" slot the rail lays out its tool slots alone (#14622), the Extra Tools with it.
     let rail = if show_more { rail.edit_toolbar(tl!("Edit Toolbar…").to_string()) } else { rail };
     // The "…" button is drawn selected while its pseudo-tool is current (#17833).
-    if *current == Tool::EditToolbar { rail.edit_toolbar_current() } else { rail }
+    if current.tool() == Some(Tool::EditToolbar) { rail.edit_toolbar_current() } else { rail }
 }
 
 /// The footer's view: the app it reads, which its version stands for, the rail's columns, which lay its buttons
@@ -437,7 +438,7 @@ fn measure_now(app: &mut PhotocraftApp, ui: &egui::Ui, width: f32) -> f32 {
     let slots = app.toolbar_slots.get(&app.session.prefs);
     let extras = app.toolbar_slots.extras(&app.session.prefs);
     let remembered = app.toolbar_slots.remembered(last_used(&slots, &extras, &app.ui.group_tools));
-    let current = app.ui.tool;
+    let current = RailEntry::Tool(app.ui.tool);
     let opens = FLYOUTS_OPEN;
     let (show_more, ..) = shown(app);
     rail(&slots, &extras, &current, &remembered, opens, show_more).measure_rail(ui, width, |ui, at| footer(app, ui, at, true)).y
@@ -454,17 +455,17 @@ pub fn toolbar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let slots = app.toolbar_slots.get(&app.session.prefs);
     let extras = app.toolbar_slots.extras(&app.session.prefs);
     let remembered = app.toolbar_slots.remembered(last_used(&slots, &extras, &app.ui.group_tools));
-    let current = app.ui.tool;
+    let current = RailEntry::Tool(app.ui.tool);
     let opens = FLYOUTS_OPEN;
     let (show_more, ..) = shown(app);
     let out = rail(&slots, &extras, &current, &remembered, opens, show_more).show_rail(ui, |ui, at| footer(app, ui, at, false));
 
-    if let Some(tool) = out.select {
+    if let Some(tool) = out.select.and_then(RailEntry::tool) {
         crate::tool_memory::select(app, tool);
     }
     // A double click on Hand fits the image on screen, Rotate View resets its angle, and Zoom shows it at 100%; with no document open there
     // is nothing to do. The framework reports no double click after a modified click.
-    match out.double_clicked {
+    match out.double_clicked.and_then(RailEntry::tool) {
         Some(Tool::Hand) => {
             let _ = crate::menus::invoke(app, &ctx, "view.fitOnScreen", json!({}));
         }
@@ -480,8 +481,9 @@ pub fn toolbar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         for slot in slots.iter().chain(std::iter::once(&**extras)) {
             if let Some(tool) = next.get(slot.id)
                 && remembered.get(slot.id) != Some(tool)
+                && let Some(tool) = tool.tool()
             {
-                app.ui.remember_group_tool(*tool);
+                app.ui.remember_group_tool(tool);
             }
         }
     }

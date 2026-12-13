@@ -712,6 +712,10 @@ fn tool_states(app: &PhotocraftApp, name: &'static str) -> Arc<SourceStates> {
                 let state = CommandState::new().checked(app.ui.tool == tool).title(i18n::tr(lang, tool.label()));
                 (command, state)
             })
+            .chain(
+                [("edit.removeWithLama", "Remove with LaMa"), ("edit.sampleFill", "Fill with Sample")]
+                    .map(|(id, label)| (CommandRef::new(id), CommandState::new().title(i18n::tr_id(lang, id, label)))),
+            )
             .collect()
     })
 }

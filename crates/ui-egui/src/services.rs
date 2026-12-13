@@ -338,6 +338,7 @@ pub struct AutomationReadResult {
 }
 /// Read bytes through the desktop control session's authorized read roots.
 pub type AutomationReadFn = Box<dyn FnMut(&str) -> Result<AutomationReadResult, String>>;
+pub type AutomationReadPartFn = Box<dyn Fn(&Value) -> Result<Value, String>>;
 
 /// Write bytes through the desktop control session's authorized write root.
 pub type AutomationWriteFn = Box<dyn FnMut(&str, &[u8]) -> Result<(), String>>;
@@ -363,6 +364,7 @@ pub type AutomationAuthorizeFn = fn(&str, &Value) -> photocraft_engine::Result<(
 #[derive(Default)]
 pub struct AutomationServices {
     pub read: Option<AutomationReadFn>,
+    pub read_part: Option<AutomationReadPartFn>,
     pub write: Option<AutomationWriteFn>,
     pub open_pcraft: Option<AutomationOpenPcraftFn>,
     pub locate: Option<AutomationLocateFn>,
@@ -580,6 +582,7 @@ pub struct Services {
     /// File access used only by control/MCP requests. Interactive dialogs keep
     /// using `file_dialog` and `write` with the user's authority.
     pub automation_read: Option<AutomationReadFn>,
+    pub automation_read_part: Option<AutomationReadPartFn>,
     pub automation_write: Option<AutomationWriteFn>,
     pub automation_open_pcraft: Option<AutomationOpenPcraftFn>,
     /// Where an automation open's file is on disk, for Open Recent. Without it an automation
@@ -603,6 +606,8 @@ pub struct Services {
     /// file access for them.
     #[cfg(not(target_arch = "wasm32"))]
     pub agent_automation: Option<AgentAutomationFn>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub always_connect_agents: bool,
     /// Open a URL in the system browser (native). Falls back to `ctx.open_url` (web) when unset.
     pub open_url: Option<OpenUrlFn>,
     /// Preferences ▸ General ▸ Beep When Done: the platform's default beep, played when a
@@ -707,6 +712,7 @@ impl Services {
     /// Install the automation services (see [`AutomationServices`]).
     pub fn set_automation(&mut self, a: AutomationServices) {
         self.automation_read = a.read;
+        self.automation_read_part = a.read_part;
         self.automation_write = a.write;
         self.automation_open_pcraft = a.open_pcraft;
         self.automation_locate = a.locate;

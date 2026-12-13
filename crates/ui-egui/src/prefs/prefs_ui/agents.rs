@@ -16,11 +16,14 @@ use crate::AutomationServices;
 /// saved before the switch (`connect_agents`). While the server runs, agent requests get the
 /// automation policy over the folders chosen; a folder that can't be used is named on the page.
 pub(super) fn sync_agent_link(app: &mut PhotocraftApp, ctx: &egui::Context) {
-    let integrations = app.session.prefs().integrations.clone();
+    let mut integrations = app.session.prefs().integrations.clone();
+    if app.services.always_connect_agents {
+        integrations.agents.allow_agent_control = true;
+    }
     let legacy = integrations.connect_agents;
     let allowed = app.services.agent_switch.as_ref().map_or(legacy, |switch| switch.allows(legacy));
     let Some(link) = app.services.agent_link.as_mut() else { return };
-    let update = link.sync(allowed.then_some(&integrations.agents), &WindowHost::of(ctx));
+    let update = link.sync((allowed || app.services.always_connect_agents).then_some(&integrations.agents), &WindowHost::of(ctx));
     if update.stopped {
         app.control = None;
     }
